@@ -1,4 +1,4 @@
-import { _decorator, Component, Color, find, Graphics, Label, Layers, Node, UITransform, UIOpacity, Vec3 } from 'cc';
+import { _decorator, Component, Color, find, Graphics, Label, Layers, Node, UITransform } from 'cc';
 import { eventBus, GameEvent } from './EventBus';
 import { TimeSystem } from './TimeSystem';
 import { PerformanceSystem } from './PerformanceSystem';
@@ -48,12 +48,13 @@ export class WeatherSystem extends Component {
     private _currentWeather: string = WeatherSystem.WEATHER.SUNNY;
     private _weatherDuration: number = 0;       // 当前天气剩余游戏分钟
     private _weatherTimer: number = 0;
+    private _canvas: UITransform | null = null;
     private _visualRoot: Node | null = null;
     private _weatherLabel: Label | null = null;
     private _overlay: Graphics | null = null;
     private _particles: { node: Node; speed: number; drift: number }[] = [];
-    private readonly VISUAL_WIDTH = 720;
-    private readonly VISUAL_HEIGHT = 1280;
+    private _visualWidth = 0;
+    private _visualHeight = 0;
 
     // 事件名
     public static readonly EVENT_WEATHER_CHANGED = 'weather_changed';
@@ -80,6 +81,7 @@ export class WeatherSystem extends Component {
 
     onDestroy() {
         eventBus.off(GameEvent.PERFORMANCE_MODE_CHANGED, this.onPerformanceModeChanged, this);
+        this._canvas?.node.off(Node.EventType.SIZE_CHANGED, this.resizeVisualLayer, this);
         this.clearParticles();
         if (this._visualRoot?.isValid) {
             this._visualRoot.destroy();
@@ -214,27 +216,23 @@ export class WeatherSystem extends Component {
     }
 
     private createVisualLayer() {
-        const canvas = find('Canvas');
+        const canvas = find('Canvas')?.getComponent(UITransform);
         if (!canvas) return;
+        this._canvas = canvas;
 
         const root = new Node('WeatherVisualLayer');
         root.layer = Layers.Enum.UI_2D;
-        const rootTransform = root.addComponent(UITransform);
-        rootTransform.setContentSize(this.VISUAL_WIDTH, this.VISUAL_HEIGHT);
-        root.parent = canvas;
-        root.setSiblingIndex(canvas.children.length - 1);
+        root.addComponent(UITransform);
+        root.parent = canvas.node;
         this._visualRoot = root;
 
         const overlayNode = new Node('WeatherOverlay');
         overlayNode.layer = Layers.Enum.UI_2D;
-        overlayNode.addComponent(UITransform).setContentSize(this.VISUAL_WIDTH, this.VISUAL_HEIGHT);
         overlayNode.parent = root;
         this._overlay = overlayNode.addComponent(Graphics);
-        overlayNode.addComponent(UIOpacity).opacity = 0;
 
         const badge = new Node('WeatherBadge');
         badge.layer = Layers.Enum.UI_2D;
-        badge.setPosition(248, 548, 20);
         badge.addComponent(UITransform).setContentSize(190, 34);
         badge.parent = root;
         this._weatherLabel = badge.addComponent(Label);
@@ -243,6 +241,21 @@ export class WeatherSystem extends Component {
         this._weatherLabel.horizontalAlign = Label.HorizontalAlign.RIGHT;
         this._weatherLabel.verticalAlign = Label.VerticalAlign.CENTER;
         this._weatherLabel.overflow = Label.Overflow.SHRINK;
+
+        canvas.node.on(Node.EventType.SIZE_CHANGED, this.resizeVisualLayer, this);
+        this.resizeVisualLayer();
+    }
+
+    private resizeVisualLayer() {
+        if (!this._canvas?.isValid || !this._visualRoot?.isValid) return;
+
+        const { width, height, anchorX, anchorY } = this._canvas;
+        this._visualWidth = width;
+        this._visualHeight = height;
+        this._visualRoot.getComponent(UITransform).setContentSize(width, height);
+        this._visualRoot.setPosition(width * (0.5 - anchorX), height * (0.5 - anchorY));
+        this._weatherLabel?.node.setPosition(width / 2 - 111, height / 2 - 30);
+        this.drawOverlay();
     }
 
     private refreshVisuals() {
@@ -262,11 +275,9 @@ export class WeatherSystem extends Component {
     private drawOverlay() {
         if (!this._overlay) return;
 
-        const overlayNode = this._overlay.node;
-        const opacity = overlayNode.getComponent(UIOpacity) || overlayNode.addComponent(UIOpacity);
         this._overlay.clear();
 
-        let tint = new Color(255, 255, 255, 0);
+        let tint: Color;
         switch (this._currentWeather) {
             case WeatherSystem.WEATHER.CLOUDY:
                 tint = new Color(95, 112, 120, 30);
@@ -280,11 +291,13 @@ export class WeatherSystem extends Component {
             case WeatherSystem.WEATHER.SNOWY:
                 tint = new Color(214, 232, 245, 52);
                 break;
+            default:
+                return;
         }
 
-        opacity.opacity = tint.a;
-        this._overlay.fillColor = new Color(tint.r, tint.g, tint.b, 255);
-        this._overlay.rect(-this.VISUAL_WIDTH / 2, -this.VISUAL_HEIGHT / 2, this.VISUAL_WIDTH, this.VISUAL_HEIGHT);
+        // Graphics uses its own vertex colors. Put the opacity in the fill itself.
+        this._overlay.fillColor = tint;
+        this._overlay.rect(-this._visualWidth / 2, -this._visualHeight / 2, this._visualWidth, this._visualHeight);
         this._overlay.fill();
     }
 
@@ -327,8 +340,8 @@ export class WeatherSystem extends Component {
         }
 
         node.setPosition(
-            -this.VISUAL_WIDTH / 2 + Math.random() * this.VISUAL_WIDTH,
-            -this.VISUAL_HEIGHT / 2 + Math.random() * this.VISUAL_HEIGHT,
+            -this._visualWidth / 2 + Math.random() * this._visualWidth,
+            -this._visualHeight / 2 + Math.random() * this._visualHeight,
             10
         );
 
@@ -342,10 +355,10 @@ export class WeatherSystem extends Component {
     private updateParticles(dt: number) {
         if (this._particles.length === 0) return;
 
-        const left = -this.VISUAL_WIDTH / 2;
-        const right = this.VISUAL_WIDTH / 2;
-        const bottom = -this.VISUAL_HEIGHT / 2;
-        const top = this.VISUAL_HEIGHT / 2;
+        const left = -this._visualWidth / 2;
+        const right = this._visualWidth / 2;
+        const bottom = -this._visualHeight / 2;
+        const top = this._visualHeight / 2;
 
         for (const particle of this._particles) {
             if (!particle.node.isValid) continue;
@@ -355,13 +368,13 @@ export class WeatherSystem extends Component {
             let y = pos.y - particle.speed * dt;
 
             if (y < bottom - 40 || x < left - 60) {
-                x = left + Math.random() * this.VISUAL_WIDTH;
+                x = left + Math.random() * this._visualWidth;
                 y = top + Math.random() * 120;
             } else if (x > right + 60) {
                 x = left - 20;
             }
 
-            particle.node.setPosition(new Vec3(x, y, pos.z));
+            particle.node.setPosition(x, y, pos.z);
         }
     }
 

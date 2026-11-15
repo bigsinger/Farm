@@ -301,13 +301,18 @@ export class AnimationSystem extends Component {
 
         const opacity = panelNode.getComponent(UIOpacity) || panelNode.addComponent(UIOpacity);
 
-        tween(panelNode)
-            .to(this.POPUP_DURATION, { scale: new Vec3(0.8, 0.8, 1) }, { easing: 'backIn' })
-            .call(() => { if (callback) callback(); })
-            .start();
+        // Closing may interrupt the entry animation. Keep the fade on the same
+        // node tween so the close callback runs after the last opacity write.
+        Tween.stopAllByTarget(panelNode);
+        Tween.stopAllByTarget(opacity);
+        const startOpacity = opacity.opacity;
 
-        tween(opacity)
-            .to(this.FADE_DURATION, { opacity: 0 })
+        tween(panelNode)
+            .to(this.FADE_DURATION, { scale: new Vec3(0.8, 0.8, 1) }, {
+                easing: 'sineIn',
+                onUpdate: (_node, ratio) => { opacity.opacity = startOpacity * (1 - ratio); },
+            })
+            .call(() => { if (callback) callback(); })
             .start();
     }
 

@@ -3,6 +3,7 @@ import {
     Color,
     Component,
     Graphics,
+    isValid,
     Label,
     Layers,
     Layout,
@@ -169,22 +170,22 @@ export class UISimplePanel extends Component {
 
     private loadAtlases(): void {
         resources.load('crop/crop', SpriteAtlas, (error, atlas) => {
+            if (!isValid(this.node, true)) return;
             if (error) {
                 console.warn('[UISimplePanel] 作物图集加载失败:', error);
                 return;
             }
-            if (!this.node.isValid) return;
             this.cropAtlas = atlas;
             this.cropFrameCache.clear();
             this.refreshContent();
         });
 
         resources.load('farmUI/farm_ui_res', SpriteAtlas, (error, atlas) => {
+            if (!isValid(this.node, true)) return;
             if (error) {
                 console.warn('[UISimplePanel] 农场 UI 图集加载失败:', error);
                 return;
             }
-            if (!this.node.isValid) return;
             this.farmUiAtlas = atlas;
             this.updateHeaderIcon();
         });
@@ -1537,7 +1538,7 @@ export class UISimplePanel extends Component {
     }
 
     public close(): void {
-        if (!this.node.isValid) return;
+        if (!isValid(this.node, true)) return;
         this.closeDetailPopup();
         eventBus.emit(GameEvent.UI_CLOSE, { panel: this.mode });
     }
